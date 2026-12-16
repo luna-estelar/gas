@@ -9,12 +9,14 @@ import type {
   ConnectorTiming,
   ConnectorUpdate,
   ConnectorWarning,
+  ControlInput,
   EffectiveState,
   MonotonicClock,
   MusicalPosition
 } from '@luna-estelar/gas/protocol';
 import type { MagentaRt2ConnectorConfig } from './config.js';
 import { connectorError, hostCall, raceAbort } from './errors.js';
+import { HeldNotes } from './notes.js';
 import { MAX_PROMPT_BYTES, MAX_PROMPTS, translatePrompts, type WeightedPrompt } from './prompts.js';
 import type { MagentaRt2Session } from './transport.js';
 
@@ -29,7 +31,11 @@ export type MagentaRt2Translate = (
 ) => readonly WeightedPrompt[];
 
 export type MagentaRt2WarningCode =
-  'magenta-rt2-prompt-overflow' | 'magenta-rt2-prompt-truncated' | 'magenta-rt2-no-keepalive';
+  | 'magenta-rt2-prompt-overflow'
+  | 'magenta-rt2-prompt-truncated'
+  | 'magenta-rt2-no-keepalive'
+  | 'magenta-rt2-no-live-notes'
+  | 'magenta-rt2-notes-rejected';
 
 export const MAGENTA_RT2_WARNING_MESSAGE =
   'The Magenta RT2 connector reported an operational warning.';
@@ -85,6 +91,7 @@ export class MagentaRt2Connection implements Connection {
   private starting = true;
   private ended = false;
   private readonly warned = new Set<MagentaRt2WarningCode>();
+  private readonly notes = new HeldNotes();
   private keepaliveTimer: ClockTimer | undefined;
   /** Commands run one at a time, so a pause can't overtake the style it follows. */
   private queue: Promise<void> = Promise.resolve();
@@ -124,6 +131,21 @@ export class MagentaRt2Connection implements Connection {
   async resume(): Promise<void> {
     this.paused = false;
     await this.sync();
+  }
+
+  /**
+   * The bridge rejects notes before `start`, so notes held during an opening rest
+   * are sent once it has started.
+   */
+  input(event: ControlInput): void {
+    if (this.ended) return;
+    if (!this.options.session.takesNotes) return this.warn('magenta-rt2-no-live-notes');
+    const change = this.notes.apply(event);
+    if (change !== undefined && this.started) this.options.session.notes([change]);
+  }
+
+  notesRejected(): void {
+    this.warn('magenta-rt2-notes-rejected');
   }
 
   close(): Promise<void> {
@@ -191,6 +213,7 @@ export class MagentaRt2Connection implements Connection {
       if (!play) return;
       await session.start(wanted, config.generation);
       this.started = true;
+      session.notes(this.notes.all());
       this.bridgePrompts = wanted;
       this.stopKeepalive();
       return;

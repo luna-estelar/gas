@@ -2,6 +2,7 @@
 // PROTOCOL.md in the mrt2-bridge repository; this module mirrors it and checks
 // everything the bridge sends before the connector acts on it.
 
+import type { NoteChange } from './notes.js';
 import type { WeightedPrompt } from './prompts.js';
 
 export const PROTOCOL_VERSION = 1;
@@ -24,7 +25,9 @@ export type ClientMessage =
   | { readonly type: 'style'; readonly id: number; readonly prompts: readonly WeightedPrompt[] }
   | { readonly type: 'pause'; readonly id: number; readonly paused: boolean }
   | { readonly type: 'stop'; readonly id: number }
-  | { readonly type: 'keepalive'; readonly id: number };
+  | { readonly type: 'keepalive'; readonly id: number }
+  /** Has no id and gets no ack. */
+  | { readonly type: 'input'; readonly notes: readonly NoteChange[] };
 
 export type ServerHello = {
   readonly type: 'hello';
@@ -35,6 +38,8 @@ export type ServerHello = {
   readonly maxPrompts: number;
   /** Optional commands this bridge accepts, such as `keepalive`. */
   readonly controls: readonly string[];
+  /** Whether the bridge takes live notes. */
+  readonly notes: boolean;
 };
 
 export type ServerMessage =
@@ -45,7 +50,9 @@ export type ServerMessage =
       readonly id?: number;
       readonly code: string;
       readonly retryable: boolean;
-    };
+    }
+  /** Not terminal. */
+  | { readonly type: 'inputRejected'; readonly code: string };
 
 export type AudioPacket = {
   readonly sequence: number;
@@ -92,7 +99,9 @@ export function parseServerMessage(text: string): ServerMessage | undefined {
         channels: audio.channels,
         encoding: audio.encoding,
         maxPrompts: message.maxPrompts,
-        controls: Object.freeze([...(controls as string[])])
+        controls: Object.freeze([...(controls as string[])]),
+        // Older bridges don't send `input`.
+        notes: isObject(message.input) && message.input.notes === true
       };
     }
     case 'ack':
@@ -108,6 +117,10 @@ export function parseServerMessage(text: string): ServerMessage | undefined {
         retryable: message.retryable,
         ...(message.id !== undefined ? { id: message.id } : {})
       };
+    case 'inputRejected':
+      return typeof message.code === 'string'
+        ? { type: 'inputRejected', code: message.code }
+        : undefined;
     default:
       return undefined;
   }

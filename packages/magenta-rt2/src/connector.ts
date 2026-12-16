@@ -55,10 +55,15 @@ export const MAGENTA_RT2_DESCRIPTION: ConnectorDescription = deepFreeze({
     sampleFormat: 's16le',
     sampleRate: SAMPLE_RATE,
     channels: CHANNELS,
-    chunkDurationSeconds: FRAMES_PER_PACKET / SAMPLE_RATE
+    chunkDurationSeconds: FRAMES_PER_PACKET / SAMPLE_RATE,
+    // Measured on an M2 Max with mrt2_small: resume p95 0.10 s, and up to 1.9 s
+    // for the first play after the bridge starts.
+    startupDelaySeconds: 0.25,
+    initialStartupDelaySeconds: 2
   },
   configSchema: MAGENTA_RT2_CONFIG_SCHEMA,
-  defaultConfig: DEFAULT_MAGENTA_RT2_CONFIG
+  defaultConfig: DEFAULT_MAGENTA_RT2_CONFIG,
+  inputs: { midi1: { messages: ['noteOn', 'noteOff'] } }
 });
 
 /** A Magenta RT2 connector for one bridge. Throws `magenta-rt2-invalid-settings` for bad options. */
@@ -92,7 +97,8 @@ export function createMagentaRt2ConnectorWithDependencies(
         onClose: (error) => {
           if (connection === undefined) earlyClose = error;
           else connection.fail(error);
-        }
+        },
+        onInputRejected: () => connection?.notesRejected()
       },
       dependencies
     );

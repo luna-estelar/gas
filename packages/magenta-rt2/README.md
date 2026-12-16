@@ -119,6 +119,18 @@ keepalive every 10 s. With no active track, and whenever GAS pauses for a rest, 
 A change that only moves weights is quick, because the bridge re-blends cached text embeddings. New
 text has to be encoded first, which takes noticeably longer.
 
+## Live notes
+
+The connector takes note-on and note-off from `session.sendMidi`. Velocity is ignored and channels
+are merged.
+
+- Notes are heard after the audio already queued: the bridge's lead (1 s by default, set with
+  `--lead-seconds`) plus the player's buffer.
+- Notes held during an opening rest are sent when the bridge starts.
+- The bridge must advertise `input.notes` in its hello. With an older bridge, notes are dropped and
+  the connector warns `magenta-rt2-no-live-notes`.
+- If the bridge rejects a note, the connector warns `magenta-rt2-notes-rejected` and keeps playing.
+
 ## Audio
 
 The bridge sends 160 ms packets of 48 kHz stereo 16-bit PCM, paced to real time plus a one-second

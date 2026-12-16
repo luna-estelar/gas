@@ -9,6 +9,7 @@ import type {
   MonotonicClock
 } from '@luna-estelar/gas/protocol';
 import { cancelledStart, connectorError, hostCall } from './errors.js';
+import type { NoteChange } from './notes.js';
 import { MAX_PROMPTS, type WeightedPrompt } from './prompts.js';
 import {
   CHANNELS,
@@ -60,6 +61,8 @@ export interface MagentaRt2SessionOptions {
    * the bridge closed or refused, the socket failed, or a command timed out.
    */
   onClose(error: ConnectorError): void;
+  /** The bridge rejected a note message. The session stays open. */
+  onInputRejected?(): void;
 }
 
 export interface MagentaRt2Generation {
@@ -74,11 +77,15 @@ export interface MagentaRt2Generation {
 export interface MagentaRt2Session {
   /** Optional commands the bridge accepts, from its hello. */
   readonly controls: readonly string[];
+  /** Whether the bridge takes live notes. */
+  readonly takesNotes: boolean;
   start(prompts: readonly WeightedPrompt[], generation?: MagentaRt2Generation): Promise<void>;
   style(prompts: readonly WeightedPrompt[]): Promise<void>;
   pause(paused: boolean): Promise<void>;
   /** Resets the bridge's idle timer while no generation is started. */
   keepalive(): Promise<void>;
+  /** Sends note changes. Only valid after `start`. Not acknowledged. */
+  notes(changes: readonly NoteChange[]): void;
   /** Closes the socket, which ends the bridge session, and resolves once it has closed. */
   close(): Promise<void>;
 }
@@ -217,6 +224,7 @@ export function openMagentaRt2SessionWithDependencies(
   let phase: 'starting' | 'open' | 'closing' | 'closed' = 'starting';
   let socket: BridgeSocket | undefined;
   let controls: readonly string[] = [];
+  let takesNotes = false;
   let nextId = 1;
   let lastRefusedBusy = false;
   const pending = new Map<number, Pending>();
@@ -312,6 +320,7 @@ export function openMagentaRt2SessionWithDependencies(
           return;
         }
         controls = message.controls;
+        takesNotes = message.notes;
         phase = 'open';
         settleStartup();
         resolve(session);
@@ -323,6 +332,10 @@ export function openMagentaRt2SessionWithDependencies(
         pending.delete(message.id);
         clock.cancel(entry.timer);
         entry.resolve();
+        return;
+      }
+      if (message.type === 'inputRejected') {
+        if (phase === 'open') hostCall(() => options.onInputRejected?.());
         return;
       }
       if (phase === 'starting') {
@@ -406,7 +419,7 @@ export function openMagentaRt2SessionWithDependencies(
       current.onclose = (event) => handleClose(event.code);
     };
 
-    const command = (message: Exclude<ClientMessage, { readonly type: 'hello' }>) => {
+    const command = (message: Extract<ClientMessage, { readonly id: number }>) => {
       if (phase !== 'open' || socket === undefined) return Promise.resolve();
       const id = nextId++;
       const target = socket;
@@ -430,6 +443,9 @@ export function openMagentaRt2SessionWithDependencies(
       get controls() {
         return controls;
       },
+      get takesNotes() {
+        return takesNotes;
+      },
       start: (prompts, generation = {}) =>
         command({
           type: 'start',
@@ -441,6 +457,14 @@ export function openMagentaRt2SessionWithDependencies(
       style: (prompts) => command({ type: 'style', id: 0, prompts }),
       pause: (paused) => command({ type: 'pause', id: 0, paused }),
       keepalive: () => command({ type: 'keepalive', id: 0 }),
+      notes: (changes) => {
+        if (phase !== 'open' || socket === undefined || changes.length === 0) return;
+        try {
+          socket.send(JSON.stringify({ type: 'input', notes: changes } satisfies ClientMessage));
+        } catch {
+          failOpen(networkFailure());
+        }
+      },
       close: () => {
         if (phase === 'open') {
           phase = 'closing';

@@ -23,6 +23,7 @@ export {
   MAGENTA_RT2_DESCRIPTION
 } from './connector.js';
 export type { MagentaRt2Translate, MagentaRt2WarningCode } from './connection.js';
+export type { NoteChange } from './notes.js';
 export type { MagentaRt2ConnectorOptions } from './settings.js';
 
 export { classifyClose, openMagentaRt2Session } from './transport.js';
