@@ -13,7 +13,8 @@ export const SERVER_HELLO = {
   engine: { name: 'fake', revision: 'fake', model: 'fake' },
   audio: { encoding: 'pcm_s16le', sampleRate: 48_000, channels: 2, framesPerPacket: 7680 },
   maxPrompts: 6,
-  controls: ['style', 'pause', 'temperature', 'topK', 'keepalive']
+  controls: ['style', 'pause', 'temperature', 'topK', 'keepalive'],
+  input: { notes: true }
 };
 
 type Message = Record<string, unknown>;
@@ -35,6 +36,23 @@ function validPrompts(prompts: unknown): boolean {
   return largest > 0;
 }
 
+/** Up to 256 `[pitch, on]` pairs. */
+function validNotes(notes: unknown): notes is readonly (readonly [number, number])[] {
+  return (
+    Array.isArray(notes) &&
+    notes.length <= 256 &&
+    notes.every(
+      (note) =>
+        Array.isArray(note) &&
+        note.length === 2 &&
+        Number.isInteger(note[0]) &&
+        note[0] >= 0 &&
+        note[0] <= 127 &&
+        (note[1] === 0 || note[1] === 1)
+    )
+  );
+}
+
 export class FakeSocket implements BridgeSocket {
   binaryType = 'blob';
   onopen: (() => void) | null = null;
@@ -42,6 +60,7 @@ export class FakeSocket implements BridgeSocket {
   onclose: ((event: { readonly code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
   readonly sent: Message[] = [];
+  readonly heldNotes = new Set<number>();
   closedByClient: number | undefined;
   private readyState: 'connecting' | 'open' | 'closed' = 'connecting';
   private readonly unanswered: Message[] = [];
@@ -66,6 +85,10 @@ export class FakeSocket implements BridgeSocket {
     this.sent.push(message);
     // The bridge counts idle time from the last text frame the client sent.
     this.watchIdle();
+    if (this.greeted && message.type === 'input' && this.bridge.notes) {
+      this.takeInput(message);
+      return;
+    }
     this.unanswered.push(message);
     if (this.bridge.autoAnswer) queueMicrotask(() => this.reply());
   }
@@ -147,6 +170,7 @@ export class FakeSocket implements BridgeSocket {
         break;
       case 'stop':
         this.streaming = false;
+        this.heldNotes.clear();
         break;
       case 'keepalive':
         if (!this.bridge.controls.includes('keepalive')) return error('invalid-command');
@@ -213,6 +237,18 @@ export class FakeSocket implements BridgeSocket {
     this.receive(message);
   }
 
+  /** Applied on receipt. Only a rejection gets a reply. */
+  private takeInput(message: Message): void {
+    const reject = (code: string) => this.receive({ type: 'inputRejected', code, message: 'x' });
+    if (!validNotes(message.notes ?? [])) return reject('invalid-input');
+    if (!this.streaming) return reject('invalid-state');
+    if (message.release === true) this.heldNotes.clear();
+    for (const [pitch, on] of (message.notes ?? []) as [number, number][]) {
+      if (on === 1) this.heldNotes.add(pitch);
+      else this.heldNotes.delete(pitch);
+    }
+  }
+
   private answerHello(message: Message): void {
     const refuse = (code: string, closeCode: number) => {
       this.receive({ type: 'error', code, message: 'x', retryable: false });
@@ -230,7 +266,12 @@ export class FakeSocket implements BridgeSocket {
       return refuse('busy', 4409);
     }
     this.greeted = true;
-    this.receive({ ...SERVER_HELLO, controls: this.bridge.controls });
+    const { input, ...hello } = SERVER_HELLO;
+    this.receive({
+      ...hello,
+      controls: this.bridge.controls,
+      ...(this.bridge.notes ? { input } : {})
+    });
   }
 
   /** The bridge's idle watchdog, when the test gave the bridge a clock. */
@@ -257,6 +298,7 @@ export class FakeSocket implements BridgeSocket {
     if (this.readyState === 'closed') return;
     this.readyState = 'closed';
     this.streaming = false;
+    this.heldNotes.clear();
     this.pendingClose = () => this.onclose?.({ code });
     if (!this.bridge.slowCloses) queueMicrotask(() => this.finishClose());
   }
@@ -285,6 +327,8 @@ export class FakeBridge {
   slowCloses = false;
   /** What the bridge's hello advertises. An older bridge has no `keepalive`. */
   controls: readonly string[] = SERVER_HELLO.controls;
+  /** Off for an older bridge without live notes. */
+  notes = true;
   /** Set it to close idle sockets with 4408, as the real bridge does after 30 s. */
   idleWatch: { readonly clock: MonotonicClock; readonly seconds: number } | undefined;
 

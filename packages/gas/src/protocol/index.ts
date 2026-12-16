@@ -126,6 +126,16 @@ export type {
   SampleFormat
 } from './connector.js';
 
+export type {
+  ControlInput,
+  InputCapabilities,
+  InputKind,
+  Midi1Input,
+  Midi1Message,
+  Midi1MessageType
+} from './input.js';
+export { parseMidi1 } from './input.js';
+
 export type { ConnectorErrorOptions } from './errors.js';
 export { ConnectorError, isCloseCode } from './errors.js';
 

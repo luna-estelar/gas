@@ -6,6 +6,7 @@
 import type { CapabilitiesTable } from './capabilities.js';
 import type { EffectiveState } from './effective-state.js';
 import type { ConnectorError } from './errors.js';
+import type { ControlInput, InputCapabilities } from './input.js';
 import type { MusicalPosition, TimeSignature } from './timeline.js';
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -82,6 +83,8 @@ export interface ConnectorDescription {
   readonly model: ModelInfo;
   readonly configSchema: ConnectorConfigSchema;
   readonly defaultConfig: ConnectorConfig;
+  /** The live input this connector takes. Leave it out for none. */
+  readonly inputs?: InputCapabilities;
 }
 
 /**
@@ -186,6 +189,13 @@ export interface Connection {
   pause(): Promise<void>;
   /** Starts generating again after `pause()` (rule 6). */
   resume(): Promise<void>;
+  /**
+   * One live input, already checked by the session. Required if the description
+   * has `inputs`. Must not throw: use `onWarning` or `onError`. Ignore unknown
+   * kinds and anything after `close()`. Calls can come while paused. GAS sends
+   * a note-off for every held note before `close()`.
+   */
+  input?(event: ControlInput): void;
   /**
    * Closes the transport. GAS doesn't wait for it before the next Play, but
    * times it. Sends after close need no guard of their own as long as the

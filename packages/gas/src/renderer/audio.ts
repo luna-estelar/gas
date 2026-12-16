@@ -5,6 +5,9 @@ export interface AudioAccounting {
   readonly heldSeconds: number;
 }
 
+/** Rounding error allowed when chunk durations are summed. */
+const TOLERANCE_SECONDS = 1e-6;
+
 export class BufferLedger {
   private received = 0;
   private delivered = 0;
@@ -36,7 +39,7 @@ export class BufferLedger {
 
   private moveHeld(durationSeconds: number, destination: 'delivered' | 'rejected'): void {
     assertDuration(durationSeconds);
-    if (durationSeconds > this.held + Number.EPSILON) {
+    if (durationSeconds > this.held + TOLERANCE_SECONDS) {
       throw new RangeError('Audio accounting cannot consume more than it holds.');
     }
     this.held = Math.max(0, this.held - durationSeconds);

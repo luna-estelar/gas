@@ -2,7 +2,7 @@
 // a flag for each way to break it. The suite's own tests run every check
 // against the correct one and against each broken one.
 import { ConnectorError } from '@luna-estelar/gas/protocol';
-import type { Connection, Connector } from '@luna-estelar/gas/protocol';
+import type { Connection, Connector, ControlInput } from '@luna-estelar/gas/protocol';
 import { fakeDescription } from '../../../../test/support/fake-connection.js';
 import type { ConnectorHarness } from '../../src/index.js';
 
@@ -25,6 +25,12 @@ export interface Breakage {
   readonly pauseDoesNothing?: boolean;
   /** Every connect() shares the first transport. */
   readonly sharesTransport?: boolean;
+  /** Declares `inputs` without an `input()`. */
+  readonly missingInput?: boolean;
+  /** input() throws for a kind it doesn't know. */
+  readonly inputThrows?: boolean;
+  /** Keeps sending live input after close(). */
+  readonly inputAfterClose?: boolean;
 }
 
 export class FakeTransport {
@@ -38,7 +44,7 @@ export class FakeTransport {
     return this.state !== 'closed';
   }
 
-  send(kind: 'play' | 'pause' | 'prompts'): void {
+  send(kind: 'play' | 'pause' | 'prompts' | 'input'): void {
     this.sent += 1;
     if (this.state !== 'open') return;
     if (kind === 'play') this.generating = true;
@@ -126,7 +132,10 @@ export function createReferenceConnector(provider: FakeProvider, broken: Breakag
   }
 
   return {
-    description: fakeDescription({ id: 'reference' }),
+    description: fakeDescription({
+      id: 'reference',
+      inputs: { midi1: { messages: ['noteOn', 'noteOff'] } }
+    }),
     async connect({ signal, onError }): Promise<Connection> {
       if (signal.aborted) {
         if (broken.opensWhenAborted) void provider.connect();
@@ -176,6 +185,17 @@ export function createReferenceConnector(provider: FakeProvider, broken: Breakag
         async resume() {
           send('play');
         },
+        ...(broken.missingInput
+          ? {}
+          : {
+              input(event: ControlInput) {
+                if (event.kind !== 'midi1') {
+                  if (broken.inputThrows) throw new Error('unknown kind');
+                  return;
+                }
+                if (!closed || broken.inputAfterClose) transport.send('input');
+              }
+            }),
         async close() {
           closed = true;
           transport.close();

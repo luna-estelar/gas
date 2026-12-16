@@ -2,19 +2,21 @@
 // decides when the bridge generates. The bridge's session starts at the first
 // prompts to play; until then keepalives hold the socket open through a rest.
 
+import { ConnectorError } from '@luna-estelar/gas/protocol';
 import type {
   ClockTimer,
   Connection,
-  ConnectorError,
   ConnectorTiming,
   ConnectorUpdate,
   ConnectorWarning,
+  ControlInput,
   EffectiveState,
   MonotonicClock,
   MusicalPosition
 } from '@luna-estelar/gas/protocol';
 import type { MagentaRt2ConnectorConfig } from './config.js';
 import { connectorError, hostCall, raceAbort } from './errors.js';
+import { HeldNotes } from './notes.js';
 import { MAX_PROMPT_BYTES, MAX_PROMPTS, translatePrompts, type WeightedPrompt } from './prompts.js';
 import type { MagentaRt2Session } from './transport.js';
 
@@ -29,7 +31,12 @@ export type MagentaRt2Translate = (
 ) => readonly WeightedPrompt[];
 
 export type MagentaRt2WarningCode =
-  'magenta-rt2-prompt-overflow' | 'magenta-rt2-prompt-truncated' | 'magenta-rt2-no-keepalive';
+  | 'magenta-rt2-prompt-overflow'
+  | 'magenta-rt2-prompt-truncated'
+  | 'magenta-rt2-no-keepalive'
+  | 'magenta-rt2-no-live-notes'
+  | 'magenta-rt2-notes-rejected'
+  | 'magenta-rt2-prompt-failed';
 
 export const MAGENTA_RT2_WARNING_MESSAGE =
   'The Magenta RT2 connector reported an operational warning.';
@@ -66,6 +73,12 @@ function isWeightedPrompt(value: unknown): value is WeightedPrompt {
   return bytes > 0 && bytes <= MAX_PROMPT_BYTES && Number.isFinite(weight) && weight >= 0;
 }
 
+function isEncodeFailure(error: unknown): boolean {
+  return (
+    ConnectorError.isConnectorError(error) && error.code === 'magenta-rt2-prompt-encode-failed'
+  );
+}
+
 function samePrompts(a: readonly WeightedPrompt[], b: readonly WeightedPrompt[]): boolean {
   return (
     a.length === b.length &&
@@ -85,6 +98,7 @@ export class MagentaRt2Connection implements Connection {
   private starting = true;
   private ended = false;
   private readonly warned = new Set<MagentaRt2WarningCode>();
+  private readonly notes = new HeldNotes();
   private keepaliveTimer: ClockTimer | undefined;
   /** Commands run one at a time, so a pause can't overtake the style it follows. */
   private queue: Promise<void> = Promise.resolve();
@@ -124,6 +138,21 @@ export class MagentaRt2Connection implements Connection {
   async resume(): Promise<void> {
     this.paused = false;
     await this.sync();
+  }
+
+  /**
+   * The bridge rejects notes before `start`, so notes held during an opening rest
+   * are sent once it has started.
+   */
+  input(event: ControlInput): void {
+    if (this.ended) return;
+    if (!this.options.session.takesNotes) return this.warn('magenta-rt2-no-live-notes');
+    const change = this.notes.apply(event);
+    if (change !== undefined && this.started) this.options.session.notes([change]);
+  }
+
+  notesRejected(): void {
+    this.warn('magenta-rt2-notes-rejected');
   }
 
   close(): Promise<void> {
@@ -189,19 +218,37 @@ export class MagentaRt2Connection implements Connection {
     const play = wanted.length > 0 && !this.paused;
     if (!this.started) {
       if (!play) return;
-      await session.start(wanted, config.generation);
+      await this.encode(() => session.start(wanted, config.generation));
       this.started = true;
+      session.notes(this.notes.all());
       this.bridgePrompts = wanted;
       this.stopKeepalive();
       return;
     }
     if (wanted.length > 0 && !samePrompts(wanted, this.bridgePrompts)) {
-      await session.style(wanted);
-      this.bridgePrompts = wanted;
+      try {
+        await this.encode(() => session.style(wanted));
+        this.bridgePrompts = wanted;
+      } catch (error) {
+        if (!isEncodeFailure(error)) throw error;
+        // Keep the last prompts that worked, until GAS sends others.
+        if (this.prompts === wanted) this.prompts = this.bridgePrompts;
+        this.report('magenta-rt2-prompt-failed');
+      }
     }
     if (this.bridgePaused === play) {
       await session.pause(!play);
       this.bridgePaused = !play;
+    }
+  }
+
+  /** Retries once if the bridge can't encode the prompts. */
+  private async encode(send: () => Promise<void>): Promise<void> {
+    try {
+      await send();
+    } catch (error) {
+      if (!isEncodeFailure(error)) throw error;
+      await send();
     }
   }
 
@@ -225,8 +272,13 @@ export class MagentaRt2Connection implements Connection {
   }
 
   private warn(code: MagentaRt2WarningCode): void {
-    if (this.ended || this.warned.has(code)) return;
+    if (this.warned.has(code)) return;
     this.warned.add(code);
+    this.report(code);
+  }
+
+  private report(code: MagentaRt2WarningCode): void {
+    if (this.ended) return;
     hostCall(() => this.options.onWarning({ code, message: MAGENTA_RT2_WARNING_MESSAGE }));
   }
 }
