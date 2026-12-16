@@ -2,7 +2,12 @@
 // async function that throws ConformanceFailure, so it runs under any test
 // runner and the suite can test itself. GAS enforces the other rules itself.
 import { ConnectorError } from '@luna-estelar/gas/protocol';
-import type { Connection, ConnectorWarning } from '@luna-estelar/gas/protocol';
+import type {
+  Connection,
+  ConnectorWarning,
+  ControlInput,
+  Midi1MessageType
+} from '@luna-estelar/gas/protocol';
 import { flushAsync, outcomeWithin, type Outcome } from './async.js';
 import {
   DEFAULT_STATE,
@@ -269,6 +274,63 @@ export const connectionsIndependent: ConnectorCheck = async (harness) => {
   await settled(harness, 'close() on the second connection', () => second.connection.close());
 };
 
+const MIDI1_SAMPLES: Readonly<Record<Midi1MessageType, readonly number[]>> = {
+  noteOn: [0x90, 60, 100],
+  polyPressure: [0xa0, 60, 40],
+  controlChange: [0xb0, 1, 64],
+  programChange: [0xc0, 5],
+  channelPressure: [0xd0, 40],
+  pitchBend: [0xe0, 0, 64],
+  noteOff: [0x80, 60, 0]
+};
+
+/**
+ * 9. `input()` exists if `inputs` is declared, never throws, and sends nothing
+ * after close(). Skipped without `inputs`.
+ */
+export const liveInputIsSafe: ConnectorCheck = async (harness) => {
+  const { inputs } = harness.connector.description;
+  if (inputs === undefined) return;
+  const { connection, errors } = await connectOpen(harness);
+  if (typeof connection.input !== 'function') {
+    fail('The description declares inputs, but the connection has no input().');
+  }
+  const types = (Object.keys(MIDI1_SAMPLES) as Midi1MessageType[]).filter((type) =>
+    inputs.midi1?.messages.includes(type)
+  );
+  const send = (when: string): void => {
+    const events: [string, ControlInput][] = types.map((type) => [
+      type,
+      { kind: 'midi1', data: Uint8Array.from(MIDI1_SAMPLES[type]), time: 0 }
+    ]);
+    // Later versions of GAS may add kinds.
+    events.push(['an unknown kind', { kind: 'unknown' } as unknown as ControlInput]);
+    for (const [name, event] of events) {
+      try {
+        connection.input!(event);
+      } catch (error) {
+        fail(`input() threw for ${name} ${when}: ${explain(error)}`);
+      }
+    }
+  };
+  send('while playing');
+  await settle(harness);
+  await settled(harness, 'pause()', () => connection.pause());
+  send('while paused');
+  await settle(harness);
+  if (errors.length > 0) fail(`input() ended the connection: ${explain(errors[0])}`);
+
+  await settled(harness, 'close()', () => connection.close());
+  await settle(harness);
+  const before = harness.sent();
+  send('after close()');
+  await settle(harness);
+  const after = harness.sent();
+  if (after !== before) {
+    fail(`${after - before} live inputs reached the provider after close().`);
+  }
+};
+
 /** Every check, by the name the vitest suite gives it. */
 export const CONNECTOR_CHECKS: Readonly<Record<string, ConnectorCheck>> = Object.freeze({
   'connect() opens nothing with an already aborted signal': alreadyAborted,
@@ -278,5 +340,6 @@ export const CONNECTOR_CHECKS: Readonly<Record<string, ConnectorCheck>> = Object
   'a startup failure rejects connect() with a classified ConnectorError': startupFailureRejects,
   'a failure while playing calls onError once, classified': playingFailureReportsOnce,
   'pause() stops generating and resume() starts it again': pauseStopsGenerating,
-  'two connections are independent': connectionsIndependent
+  'two connections are independent': connectionsIndependent,
+  'live input never throws and stops at close()': liveInputIsSafe
 });

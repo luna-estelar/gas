@@ -7,6 +7,7 @@ import {
   connectionsIndependent,
   describeConnector,
   lateConnectionCloses,
+  liveInputIsSafe,
   nothingAfterClose,
   pauseStopsGenerating,
   playingFailureReportsOnce,
@@ -47,6 +48,14 @@ describe('each check fails the connector that breaks it', () => {
       connectionsIndependent,
       { sharesTransport: true },
       /0 transports were open; expected 1/
+    ],
+    ['no input()', liveInputIsSafe, { missingInput: true }, /has no input\(\)/],
+    ['input() throws', liveInputIsSafe, { inputThrows: true }, /threw for an unknown kind/],
+    [
+      'input after close',
+      liveInputIsSafe,
+      { inputAfterClose: true },
+      /2 live inputs reached the provider after close/
     ]
   ];
 
@@ -59,6 +68,15 @@ describe('each check fails the connector that breaks it', () => {
   it('covers every check', () => {
     const covered = new Set(cases.map(([, check]) => check));
     expect(Object.values(CONNECTOR_CHECKS).filter((check) => !covered.has(check))).toEqual([]);
+  });
+});
+
+describe('live input', () => {
+  it('passes a connector that takes none', async () => {
+    const harness = referenceHarness({ missingInput: true });
+    const { inputs: _inputs, ...description } = harness.connector.description;
+    const connector = { ...harness.connector, description };
+    await expect(liveInputIsSafe({ ...harness, connector })).resolves.toBeUndefined();
   });
 });
 

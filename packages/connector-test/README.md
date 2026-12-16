@@ -73,6 +73,8 @@ is a full harness.
 6. A failure while playing calls `onError` once, classified the same way.
 7. `pause()` stops the provider generating, and `resume()` starts it again.
 8. Two connections have their own transports, and closing one leaves the other playing.
+9. If the description has `inputs`, `input()` exists, never throws, and sends nothing after
+   `close()`. Skipped otherwise.
 
 Each check is also exported as a plain async function that throws `ConformanceFailure`, for other
 test runners. GAS enforces the rest of the contract itself.

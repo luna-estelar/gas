@@ -5,6 +5,7 @@ export {
   alreadyAborted,
   connectionsIndependent,
   lateConnectionCloses,
+  liveInputIsSafe,
   nothingAfterClose,
   pauseStopsGenerating,
   playingFailureReportsOnce,
