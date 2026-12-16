@@ -137,6 +137,14 @@ describe('audio delivery', () => {
 });
 
 describe('audio accounting and gain primitives', () => {
+  it('allows for rounding when short chunks are summed', () => {
+    const ledger = new BufferLedger();
+    for (let index = 0; index < 30; index += 1) ledger.receive(0.16);
+    for (let index = 0; index < 30; index += 1) ledger.reject(0.16);
+    expect(ledger.snapshot().heldSeconds).toBeCloseTo(0);
+    expect(() => ledger.reject(0.16)).toThrow(RangeError);
+  });
+
   it('balances received audio across delivered, rejected, and held', () => {
     const ledger = new BufferLedger();
     ledger.receive(6);
