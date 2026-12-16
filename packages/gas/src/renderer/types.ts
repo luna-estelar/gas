@@ -7,8 +7,10 @@ import type {
   ConnectorConfig,
   ConnectorConfigSchema,
   ConnectorFailureReason,
+  ControlInput,
   DocumentDefaults,
   GenerationPositionEvent,
+  InputCapabilities,
   InputState,
   ModelInfo,
   MusicalPosition,
@@ -61,6 +63,10 @@ export interface Renderer {
   stop(): void;
   close(): void;
   setConnector(connector: Connector, config?: ConnectorConfig): void;
+  /** Does nothing without an open connection. */
+  input(event: ControlInput): void;
+  releaseInput(): void;
+  getInputs(): InputCapabilities;
   on<K extends keyof RendererEventMap>(
     event: K,
     listener: (payload: RendererEventMap[K]) => void

@@ -30,7 +30,9 @@ import type {
   Connector,
   ConnectorConfig,
   ConnectorConfigSchema,
+  ControlInput,
   DocumentDefaults,
+  InputCapabilities,
   LoadResult,
   ModelInfo,
   MonotonicClock,
@@ -123,7 +125,7 @@ export class GasSession {
   // so a command accepted in that window would be overwritten; commands and
   // other loads reject until it settles.
   private loading = false;
-  private input: InputState | undefined;
+  private inputState: InputState | undefined;
   // The Play call allowed to settle the session. Stop and Close clear it, so a
   // start that settles afterwards knows it no longer speaks for the session.
   private pendingPlay: object | undefined;
@@ -202,7 +204,7 @@ export class GasSession {
 
   private async commitLoading(timeline: Timeline, options: LoadOptions): Promise<LoadResult> {
     const carried = applyNewTimeline(
-      this.input ?? createInputState(timeline),
+      this.inputState ?? createInputState(timeline),
       timeline,
       options.appValues ?? 'keep',
       this.applyOptions()
@@ -221,7 +223,7 @@ export class GasSession {
     } catch (error) {
       throw fromRendererError(error, 'The document could not be loaded.');
     }
-    this.input = next;
+    this.inputState = next;
     this.emitState();
     const capabilities = this.renderer.getCapabilities();
     const warnings = [...carried.warnings, ...warningsForTimeline(timeline, capabilities)].map(
@@ -345,7 +347,7 @@ export class GasSession {
 
     // Read the state only after the awaits above: a programmatic command may have
     // committed in the meantime, and a stale snapshot would discard it on the
-    // write below. Nothing from here to `this.input = state` yields.
+    // write below. Nothing from here to `this.inputState = state` yields.
     let state = this.requireCommandInput();
 
     const options = this.applyOptions();
@@ -382,7 +384,7 @@ export class GasSession {
    */
   async play(): Promise<void> {
     this.ensureOpen();
-    if (this.input === undefined) {
+    if (this.inputState === undefined) {
       throw new GasOperationError('Load a document before playing.', { kind: 'state' });
     }
     if (this.loading) {
@@ -434,6 +436,33 @@ export class GasSession {
     this.renderer.close();
     this.setStatus('closed');
     this.events.clear();
+  }
+
+  /**
+   * Sends one live input to the connection. Ignored unless `playing`. Bad input
+   * is dropped with a `warning` event, once per code per Play: `input-invalid`,
+   * `input-unsupported` or `input-not-accepted`.
+   */
+  input(event: ControlInput): void {
+    if (this.status === 'playing') this.renderer.input(event);
+  }
+
+  /** Sends one MIDI 1.0 channel message. `time` is in session clock seconds. */
+  sendMidi(data: Uint8Array | readonly number[], time?: number): void {
+    this.input({ kind: 'midi1', data: midiBytes(data), ...(time !== undefined ? { time } : {}) });
+  }
+
+  /**
+   * Releases every held note. Call it when a keyboard disconnects. It also
+   * happens whenever a Play ends.
+   */
+  releaseInput(): void {
+    if (this.status === 'playing') this.renderer.releaseInput();
+  }
+
+  /** The live input the current connector takes. */
+  get inputs(): InputCapabilities {
+    return this.renderer.getInputs();
   }
 
   on<K extends SessionEvent>(
@@ -540,7 +569,7 @@ export class GasSession {
     state: InputState,
     coreWarnings: readonly CommandWarning[]
   ): Promise<CommandResult> {
-    this.input = state;
+    this.inputState = state;
     const warnings = coreWarnings.map((warning) => this.events.warn(warning));
     const playing = this.status === 'playing';
     const positions = await this.forwardState(state);
@@ -576,14 +605,14 @@ export class GasSession {
   }
 
   private trackViews(): readonly TrackView[] {
-    if (this.input === undefined) return [];
-    const authored: TrackView[] = this.input.timeline.tracks.map((track) => ({
+    if (this.inputState === undefined) return [];
+    const authored: TrackView[] = this.inputState.timeline.tracks.map((track) => ({
       id: track.trackId,
       name: track.name,
       description: track.description,
       source: 'document'
     }));
-    const app: TrackView[] = this.input.appTracks.map((track) => ({
+    const app: TrackView[] = this.inputState.appTracks.map((track) => ({
       id: track.id,
       ...(track.name !== undefined ? { name: track.name } : {}),
       ...(track.description !== undefined ? { description: track.description } : {}),
@@ -593,20 +622,20 @@ export class GasSession {
   }
 
   private appValueCommands(): readonly Command[] {
-    if (this.input === undefined) return [];
-    const defines: Command[] = this.input.appTracks.map((track) => ({
+    if (this.inputState === undefined) return [];
+    const defines: Command[] = this.inputState.appTracks.map((track) => ({
       kind: 'defineTrack',
       id: track.id,
       ...(track.name !== undefined ? { name: track.name } : {}),
       ...(track.description !== undefined ? { description: track.description } : {})
     }));
-    return [...defines, ...this.input.appValues];
+    return [...defines, ...this.inputState.appValues];
   }
 
   private snapshot(): SessionState {
     return {
       status: this.status,
-      loaded: this.input !== undefined,
+      loaded: this.inputState !== undefined,
       ...(this.ended !== undefined ? { ended: this.ended } : {}),
       tracks: this.trackViews(),
       appValues: this.appValueCommands()
@@ -624,10 +653,10 @@ export class GasSession {
 
   private requireInput(): InputState {
     this.ensureOpen();
-    if (this.input === undefined) {
+    if (this.inputState === undefined) {
       throw new GasOperationError('No document is loaded.', { kind: 'state' });
     }
-    return this.input;
+    return this.inputState;
   }
 
   // The state a command applies to. Commands reject while a document loads.
@@ -653,6 +682,14 @@ export class GasSession {
       throw new GasOperationError('The session is closed.', { kind: 'state' });
     }
   }
+}
+
+// Uint8Array.from wraps numbers over 255, so 316 would become note 60. An empty
+// array is dropped as `input-invalid`.
+function midiBytes(data: Uint8Array | readonly number[]): Uint8Array {
+  if (data instanceof Uint8Array) return data;
+  const valid = data.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 0xff);
+  return valid ? Uint8Array.from(data) : new Uint8Array();
 }
 
 // Play rejects when Stop or Close came before it resolved: the caller asked for

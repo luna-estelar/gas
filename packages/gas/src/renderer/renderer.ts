@@ -32,8 +32,10 @@ import type {
   ConnectorNotation,
   ConnectorTiming,
   ConnectorUpdate,
+  ControlInput,
   DocumentDefaults,
   EffectiveState,
+  InputCapabilities,
   InputState,
   ModelInfo,
   MonotonicClock,
@@ -64,6 +66,7 @@ import {
   NonJsonValueError
 } from './connector-config.js';
 import { classifyConnectorFailure, RendererError } from './errors.js';
+import { LiveInput } from './live-input.js';
 import type {
   Renderer,
   RendererEventMap,
@@ -74,6 +77,8 @@ import type {
 
 /** Comparing clock times that come from sums of chunk durations. */
 const EPSILON = 1e-9;
+
+const NO_INPUTS: InputCapabilities = Object.freeze({});
 
 export interface CreateRendererOptions {
   readonly clock: MonotonicClock;
@@ -121,6 +126,7 @@ interface HeldAudio {
 interface Run {
   readonly abort: AbortController;
   connection: Connection | undefined;
+  liveInput: LiveInput | undefined;
   /** `connect()` resolved and Play went ahead. */
   connected: boolean;
   /** Changed input while connecting, to send once the connection opens. */
@@ -323,6 +329,7 @@ class RendererImpl implements Renderer {
     const run: Run = {
       abort: new AbortController(),
       connection: undefined,
+      liveInput: undefined,
       connected: false,
       inputDirty: false,
       startTime: now,
@@ -370,6 +377,12 @@ class RendererImpl implements Renderer {
       throw this.startupFailed(run, error);
     }
     run.connection = connection;
+    run.liveInput = new LiveInput({
+      connection,
+      inputs: this.connector.description.inputs,
+      clock: this.options.clock,
+      warn: (warning) => this.warn(warning)
+    });
     if (run.ended) {
       // Stop came between `connect()` resolving and here.
       this.closeInBackground(connection);
@@ -515,6 +528,18 @@ class RendererImpl implements Renderer {
     this.connectorConfig = connectorConfig;
     this.warnedConfigUnvalidated = false;
     if (this.loaded !== undefined) this.loaded.tempoMap = createTempoSegmentMap(this.loaded.timing);
+  }
+
+  input(event: ControlInput): void {
+    if (this.run?.connected) this.run.liveInput?.send(event);
+  }
+
+  releaseInput(): void {
+    this.run?.liveInput?.release();
+  }
+
+  getInputs(): InputCapabilities {
+    return this.connector.description.inputs ?? NO_INPUTS;
   }
 
   on<K extends keyof RendererEventMap>(
@@ -1042,6 +1067,8 @@ class RendererImpl implements Renderer {
     this.cancelTimers(run);
     for (const held of run.heldAudio) run.ledger.reject(held.chunk.durationSeconds);
     run.heldAudio.length = 0;
+    // Before close(), so the note-offs still go out.
+    run.liveInput?.release();
     if (run.connection !== undefined) this.closeInBackground(run.connection);
   }
 

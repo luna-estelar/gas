@@ -12,6 +12,7 @@ import type {
   ConnectorError,
   ConnectorUpdate,
   ConnectorWarning,
+  ControlInput,
   MusicalPosition
 } from '../../packages/gas/src/protocol/index.js';
 import { deferred, type Deferred } from './deferred.js';
@@ -55,13 +56,16 @@ export function fakeDescription(
   };
 }
 
-type ConnectionCall = 'update' | 'pause' | 'resume' | 'close';
+type ConnectionCall = 'update' | 'pause' | 'resume' | 'close' | 'input';
 
 export class FakeConnection implements Connection {
   readonly calls: ConnectionCall[] = [];
   /** `pause` and `resume` only, in order. */
   readonly flow: Array<'pause' | 'resume'> = [];
   readonly updates: Array<{ update: ConnectorUpdate; requested: MusicalPosition }> = [];
+  readonly inputs: ControlInput[] = [];
+  /** Set, `input()` throws it. */
+  inputFailure: unknown;
   /** Every call made after `close()`, which should stay empty. */
   readonly lateCalls: ConnectionCall[] = [];
   /** What `update()` resolves with. Unset, it echoes the requested position. */
@@ -95,6 +99,12 @@ export class FakeConnection implements Connection {
   async resume(): Promise<void> {
     this.record('resume');
     this.flow.push('resume');
+  }
+
+  input(event: ControlInput): void {
+    this.record('input');
+    this.inputs.push(event);
+    if (this.inputFailure !== undefined) throw this.inputFailure;
   }
 
   async close(): Promise<void> {

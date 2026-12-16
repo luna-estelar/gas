@@ -104,6 +104,26 @@ console.log(session.getState().status); // 'playing'
 In a browser, `createBrowserSession` from `@luna-estelar/gas/browser` also plays the audio through
 Web Audio.
 
+## Live notes
+
+`sendMidi` sends MIDI notes to the model while a piece plays:
+
+```ts-fragment
+if (session.inputs.midi1?.messages.includes('noteOn')) {
+  session.sendMidi([0x90, 60, 100]); // note on, middle C
+  session.sendMidi([0x80, 60, 0]); // note off
+}
+```
+
+The notes steer what the model generates. They don't change session state and aren't recorded.
+`session.inputs` lists what the connector takes. Magenta RT2 takes notes; Lyria RealTime doesn't.
+
+- Notes are ignored unless the session is `playing`, and have no effect while no track plays.
+- Each call takes one MIDI 1.0 channel message. Bad input is dropped with a `warning` event, once
+  per code per Play: `input-invalid`, `input-unsupported` (SysEx, clock) or `input-not-accepted`.
+- Held notes are released when a Play ends. `releaseInput()` releases them early, for example when
+  a keyboard disconnects.
+
 ## Exports
 
 | Import                                  | Contents                                                     |
