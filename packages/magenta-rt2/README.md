@@ -117,7 +117,10 @@ The bridge session starts with the first prompts to play. Until then, the connec
 keepalive every 10 s. With no active track, and whenever GAS pauses for a rest, generation pauses.
 
 A change that only moves weights is quick, because the bridge re-blends cached text embeddings. New
-text has to be encoded first, which takes noticeably longer.
+text has to be encoded first, which takes noticeably longer. If the bridge can't encode it, the
+connector retries once, then keeps the last prompts that worked and warns
+`magenta-rt2-prompt-failed`. The change is dropped, though GAS reports it as applied. The text
+stays in the score, so later changes can fail too until it is replaced.
 
 ## Live notes
 
@@ -147,7 +150,7 @@ lead. The [manual guide](./manual/README.md) records measurements.
 | `magenta-rt2-command-timeout`      | `network`  | yes       | The bridge didn't answer a command within 20 s             |
 | `magenta-rt2-auth-rejected`        | `auth`     | no        | Wrong token, or origin not allowed (4401, 4403)            |
 | `magenta-rt2-engine-failure`       | `provider` | yes       | The engine stopped producing audio (4500)                  |
-| `magenta-rt2-prompt-encode-failed` | `provider` | yes       | The text encoder couldn't encode a prompt                  |
+| `magenta-rt2-prompt-encode-failed` | `provider` | yes       | The first prompts couldn't be encoded                      |
 | `magenta-rt2-protocol-violation`   | `provider` | no        | The bridge spoke another protocol or format (4400)         |
 | `magenta-rt2-command-rejected`     | `internal` | no        | The bridge refused a command as invalid                    |
 

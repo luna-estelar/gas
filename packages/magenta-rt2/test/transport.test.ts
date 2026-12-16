@@ -416,20 +416,66 @@ describe('Magenta RT2 live control', () => {
     ]);
   });
 
-  it('rejects the update a bridge refuses, and keeps playing', async () => {
-    const harness = setup();
-    const connection = await running(harness);
-    harness.bridge.autoAnswer = false;
-    const update = connection.update(
-      { state: { ...STATE, tracks: [STATE.tracks[0]!] } },
-      {
-        bar: 2
+  describe('when a prompt fails to encode', () => {
+    const ONE_TRACK: EffectiveState = { ...STATE, tracks: [STATE.tracks[0]!] };
+    const styles = (harness: Harness) =>
+      harness.bridge.last.commands().filter((command) => command.type === 'style');
+
+    it('retries once, without a warning if that works', async () => {
+      const harness = setup();
+      const connection = await running(harness);
+      harness.bridge.autoAnswer = false;
+      const update = connection.update({ state: ONE_TRACK }, { bar: 2 });
+      await flushAsync();
+      harness.bridge.last.failEncoding();
+      await flushAsync();
+      harness.bridge.last.reply();
+
+      await expect(update).resolves.toEqual({ bar: 2 });
+      expect(styles(harness)).toHaveLength(2);
+      expect(harness.warnings).toEqual([]);
+    });
+
+    it('keeps playing the last prompts and warns each time', async () => {
+      const harness = setup();
+      const connection = await running(harness);
+      for (const bar of [2, 3]) {
+        harness.bridge.autoAnswer = false;
+        const update = connection.update({ state: ONE_TRACK }, { bar });
+        await flushAsync();
+        harness.bridge.last.failEncoding();
+        await flushAsync();
+        harness.bridge.last.failEncoding();
+        await expect(update).resolves.toEqual({ bar });
       }
-    );
-    await flushAsync();
-    harness.bridge.last.failEncoding();
-    await expect(update).rejects.toMatchObject({ code: 'magenta-rt2-prompt-encode-failed' });
-    expect(harness.errors).toEqual([]);
+      expect(harness.warnings.map((warning) => warning.code)).toEqual([
+        'magenta-rt2-prompt-failed',
+        'magenta-rt2-prompt-failed'
+      ]);
+      expect(harness.errors).toEqual([]);
+      expect(harness.bridge.last.generating).toBe(true);
+
+      // A rest doesn't resend them, and the next change goes through.
+      harness.bridge.autoAnswer = true;
+      await connection.pause();
+      await connection.resume();
+      expect(styles(harness)).toHaveLength(4);
+      await connection.update({ state: { ...STATE, globals: {} } }, { bar: 4 });
+      expect(styles(harness)).toHaveLength(5);
+      expect(harness.warnings).toHaveLength(2);
+    });
+
+    it('fails Play if the first prompts fail twice', async () => {
+      const harness = setup();
+      const connecting = harness.connect();
+      harness.bridge.last.open();
+      harness.bridge.last.reply();
+      await flushAsync();
+      harness.bridge.last.failEncoding();
+      await flushAsync();
+      harness.bridge.last.failEncoding();
+      await expect(connecting).rejects.toMatchObject({ code: 'magenta-rt2-prompt-encode-failed' });
+    });
   });
 
   it('warns once when more tracks are active than prompt slots', async () => {
