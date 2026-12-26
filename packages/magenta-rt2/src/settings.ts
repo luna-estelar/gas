@@ -8,7 +8,7 @@ import { connectorError } from './errors.js';
 export type MagentaRt2ConnectorOptions = {
   /** `ws://` for a loopback bridge, otherwise `wss://`. A path is allowed for gateways. */
   readonly endpoint: string;
-  /** The bridge's shared token, if it was started with `MRT2_BRIDGE_TOKEN`. */
+  /** The bridge's shared token, if it was started with `MRT2_SERVER_TOKEN`. */
   readonly token?: string;
   /** Replaces the prompt translation. Defaults to `translatePrompts` with `config.prompt`. */
   readonly translate?: MagentaRt2Translate;

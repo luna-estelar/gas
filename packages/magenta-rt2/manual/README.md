@@ -7,7 +7,7 @@ how the real model sounds or how fast it answers, which is what this guide is fo
 
 ## Run
 
-Start a bridge (see the mrt2-bridge README), then:
+Start a bridge (see the mrt2-server README), then:
 
 ```sh
 pnpm build
@@ -19,7 +19,7 @@ pnpm --filter @luna-estelar/gas-magenta-rt2 manual:listen \
   --out /absolute/path/to/ignored-listening
 ```
 
-For a bridge started with `MRT2_BRIDGE_TOKEN`, set `GAS_MAGENTA_RT2_TOKEN` to the same value. The
+For a bridge started with `MRT2_SERVER_TOKEN`, set `GAS_MAGENTA_RT2_TOKEN` to the same value. The
 script never takes the token as an argument.
 
 The script plays the fixture through the real session and connector, applies one

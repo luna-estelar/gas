@@ -1,4 +1,4 @@
-// A scripted mrt2-bridge, faithful to PROTOCOL.md and the bridge's session code.
+// A scripted mrt2-server, faithful to PROTOCOL.md and the bridge's session code.
 // Each socket the connector opens is recorded. Replies are computed the way the
 // bridge computes them and delivered in order, either at once (`autoAnswer`) or
 // one at a time by `reply()`, so a test controls timing but never the verdict.
