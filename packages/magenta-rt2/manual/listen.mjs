@@ -1,4 +1,4 @@
-// Manual end-to-end run against a live mrt2-bridge: compiles a .gas file, plays
+// Manual end-to-end run against a live mrt2-server: compiles a .gas file, plays
 // it through the real session and connector, applies a live change
 // part-way, and writes the audio plus a timing manifest. Excluded from CI.
 // See the adjacent README.

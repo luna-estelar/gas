@@ -1,5 +1,5 @@
 // The bridge wire format, protocol version 1. The authoritative description is
-// PROTOCOL.md in the mrt2-bridge repository; this module mirrors it and checks
+// PROTOCOL.md in the mrt2-server repository; this module mirrors it and checks
 // everything the bridge sends before the connector acts on it.
 
 import type { NoteChange } from './notes.js';

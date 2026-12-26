@@ -1,4 +1,4 @@
-// Manual start-up delay measurement against a real mrt2-bridge. Connection
+// Manual start-up delay measurement against a real mrt2-server. Connection
 // settings come from the environment; excluded from CI. GAS 0.4 step 10 sets
 // the connector's `startupDelaySeconds` from these numbers.
 

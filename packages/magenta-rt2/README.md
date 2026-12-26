@@ -4,7 +4,7 @@ Plays [GAS](https://gas.lunaestelar.com) through
 [Magenta RealTime 2](https://github.com/magenta/magenta-realtime), Google's open-weights live music
 model, running on your own machine or server.
 
-The model doesn't run in this package. It runs in **mrt2-bridge**, a small native server that loads
+The model doesn't run in this package. It runs in **mrt2-server**, a small native server that loads
 the model once and streams audio over a WebSocket. This package is the GAS connector that talks to
 it. It needs no API key, and nothing is sent to Google.
 
@@ -39,10 +39,10 @@ The bridge needs an Apple Silicon Mac, because upstream real-time generation is 
 Build it as its README describes, then run:
 
 ```bash
-./build/mrt2-bridge --model mrt2_small     # listens on ws://127.0.0.1:8765
+./build/mrt2-server --model mrt2_small     # listens on ws://127.0.0.1:8765
 ```
 
-Use a bridge that advertises `keepalive` in its hello (mrt2-bridge `ff7ea0c` or later). An older
+Use a bridge that advertises `keepalive` in its hello (mrt2-server `ff7ea0c` or later). An older
 bridge closes a socket that has played nothing for 30 s, so a piece that opens with a long rest
 fails with `magenta-rt2-idle-timeout`. The connector warns `magenta-rt2-no-keepalive` when it
 connects to one.
@@ -51,7 +51,7 @@ connects to one.
 
 - `endpoint`: `ws://` for a bridge on this machine (`localhost`, `127.0.0.1`, `[::1]`), otherwise
   `wss://`. A path is allowed for a gateway. A query, fragment or credentials are not.
-- `token`: optional. Sent in the first message, for a bridge started with `MRT2_BRIDGE_TOKEN`.
+- `token`: optional. Sent in the first message, for a bridge started with `MRT2_SERVER_TOKEN`.
 - `translate`: optional hook, below.
 
 `createMagentaRt2Connector` throws `magenta-rt2-invalid-settings` for a bad option.
